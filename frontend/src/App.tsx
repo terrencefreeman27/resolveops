@@ -1,77 +1,47 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LoaderCircle, Play, Unplug, X } from "lucide-react";
-import { completedTitle } from "./labels";
-import { executionResult } from "./components/Activity";
-import { api, ApiError, type Meta, type Passage, type RequestDetail, type RequestSummary, type Scenario } from "./api";
+import { Unplug } from "lucide-react";
+import { completedTitle, executionResult } from "./labels";
+import { api, ApiError, STANDALONE, type Meta, type Passage, type RequestDetail, type RequestSummary, type Workspace } from "./api";
 import { LoginDialog, NewRequestDialog } from "./components/Dialogs";
 import { AiStatusDialog } from "./components/AiStatusDialog";
-import { FlashBar, Rail, TopBar, type Flash, type View } from "./components/AppShell";
-import { EvidencePane } from "./components/EvidencePane";
+import { FlashBar, Header, IntroBanner, type Flash, type View } from "./components/AppShell";
+import { HowItWorks } from "./components/HowItWorks";
 import { Inbox, type Filters } from "./components/Inbox";
 import { PassageModal } from "./components/PassageModal";
 import { RequestPane } from "./components/RequestPane";
 import { SetupView } from "./components/setup/SetupView";
 import { DashboardView } from "./components/DashboardView";
-import { Button, IconButton } from "./components/ui";
+import { UnderTheHood } from "./components/UnderTheHood";
+import { Button } from "./components/ui";
 
-type Tab = "inbox" | "request" | "details";
-const viewFromHash = (): View => (location.hash === "#setup" ? "setup" : location.hash === "#dashboard" ? "dashboard" : "inbox");
+const HASH: Record<View, string> = { inbox: "", how: "how-it-works", setup: "setup", dashboard: "dashboard" };
+const viewFromHash = (): View => {
+  const hash = location.hash.slice(1);
+  if (hash === HASH.how) return "how";
+  return !STANDALONE && (hash === "setup" || hash === "dashboard") ? hash : "inbox";
+};
+const INTRO_KEY = "ro_intro_dismissed";
 
-function Processing({ label }: { label: string }) {
-  // No step list or progress bar: the server runs the workflow in one request and reports what actually
-  // executed afterwards (see Activity). Showing steps here would claim progress we can't observe.
-  return (
-    <section className="flex h-full items-start justify-center overflow-y-auto bg-surface px-6 pt-16" role="status" aria-live="polite" data-testid="processing">
-      <div className="w-full max-w-md">
-        <div className="flex items-center gap-2.5">
-          <LoaderCircle aria-hidden className="size-5 animate-spin text-accent" strokeWidth={2} />
-          <h1 className="text-lg font-semibold text-fg [overflow-wrap:anywhere]">Processing “{label}”</h1>
-        </div>
-        <p className="mt-1.5 text-ui leading-relaxed text-fg-muted">The workflow classifies the request, looks up the authorized account, searches this workspace's documentation and drafts a proposal. It stops there: nothing is sent or changed until you approve.</p>
-        <p className="mt-3 text-xs text-fg-subtle">The steps that ran, with their results and timing, appear under Activity when it finishes.</p>
-      </div>
-    </section>
-  );
-}
-
-function EmptyRequest({ scenarios, busy, onRun }: { scenarios: Scenario[]; busy: boolean; onRun: (s: Scenario) => void }) {
-  return (
-    <section className="flex h-full items-start justify-center overflow-y-auto bg-surface px-6 pt-16">
-      <div className="w-full max-w-md">
-        <h1 className="text-lg font-semibold text-fg">Pick a request, or try a scenario</h1>
-        <p className="mt-1.5 text-ui leading-relaxed text-fg-muted">Each scenario runs the real workflow: tools look up the authorized account, retrieval finds documentation, and nothing changes until you approve.</p>
-        {scenarios.length > 0 && (
-          <ul className="mt-5 divide-y divide-line rounded-lg ring-1 ring-line">
-            {scenarios.map((s) => (
-              <li key={s.key}>
-                <button onClick={() => onRun(s)} disabled={busy} data-testid={`start-${s.key}`}
-                  className="group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors first:rounded-t-lg last:rounded-b-lg hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-60">
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-ui font-medium text-fg">{s.label}</span>
-                    <span className="block text-xs text-fg-subtle">{s.description}</span>
-                  </span>
-                  <Play aria-hidden className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-accent" strokeWidth={1.75} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </section>
-  );
+/** Requests a visitor sees: their own copy of each seeded request, in the workspace's scenario order. */
+function visitorQueue(rows: RequestSummary[], ws: Workspace | undefined): RequestSummary[] {
+  const copied = new Set(rows.map((r) => r.source_request_id));
+  const order = (r: RequestSummary) => {
+    if (!r.scenario_key) return -1; // the visitor's own new requests first
+    const i = ws?.demo_scenarios.findIndex((s) => s.key === r.scenario_key) ?? -1;
+    return i < 0 ? 99 : i;
+  };
+  return rows.filter((r) => !r.is_template || !copied.has(r.id)).sort((a, b) => order(a) - order(b) || b.received_at.localeCompare(a.received_at));
 }
 
 export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [requests, setRequests] = useState<RequestSummary[]>([]);
   const [filters, setFilters] = useState<Filters>({ state: "", category: "" });
-  const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [passage, setPassage] = useState<Passage | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [running, setRunning] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // Notifications. Request-specific ones carry the request id and subject: success notices are cleared
   // when you navigate to another request; errors stay (labelled with their request) until dismissed or resolved.
@@ -87,12 +57,23 @@ export default function App() {
   const [fatal, setFatal] = useState<string | null>(null);
   const [wsSlug, setWsSlug] = useState<string>(() => localStorage.getItem("ro_ws") ?? "");
   const [view, setView] = useState<View>(viewFromHash);
-  const [tab, setTab] = useState<Tab>("inbox");
-  const [drawer, setDrawer] = useState(false);
+  const [pane, setPane] = useState<"list" | "request">("list"); // small screens show one at a time
+  const [hood, setHood] = useState(false);
+  const [intro, setIntro] = useState(() => localStorage.getItem(INTRO_KEY) !== "1");
+  const scenario = useRef<string | null>(null); // keep the same scenario selected when switching company
+  const prepared = useRef(new Map<string, Promise<void>>()); // one preparation per workspace, shared by overlapping loads
+  const [epoch, setEpoch] = useState(0); // bumped by a reset: reopen the request even if its id is unchanged
 
   selectedRef.current = selectedId;
   const ws = meta?.workspaces.find((w) => w.slug === wsSlug) ?? meta?.workspaces[0];
   const slug = ws?.slug ?? "";
+  const slugRef = useRef(slug);
+  slugRef.current = slug;
+  const signedIn = !!meta?.reviewer;
+  const isReviewer = signedIn && !!ws?.is_member; // reviewer access is per workspace
+  // Visitors get every seeded request already drafted, like the seeded inbox after processing. Only when that is
+  // free: simulated AI in their own sandbox, never a live model or the shared reviewer queue.
+  const prepare = !!meta && !isReviewer && (meta.mode === "demo" || !meta.live_for_visitors);
 
   useEffect(() => {
     const onHash = () => setView(viewFromHash());
@@ -100,23 +81,25 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   useEffect(() => {
-    if (!drawer) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) setDrawer(false); };
+    if (!hood) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) setHood(false); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawer]);
+  }, [hood]);
   // Setup changes and workspace switches can change request states, so the cached list is dropped
   // rather than shown with outdated states while the reload is in flight.
   const clearList = () => { setRequests([]); setLoading(true); };
-  const go = (v: View) => { if (v !== view) clearList(); location.hash = v === "inbox" ? "" : v; setView(v); };
+  const go = (v: View) => { if (v === view) return; if (view === "setup") clearList(); location.hash = HASH[v]; setView(v); };
   const switchWorkspace = (next: string) => {
+    scenario.current = detail?.scenario_key ?? null;
     clearList();
-    localStorage.setItem("ro_ws", next); setWsSlug(next); setSelectedId(null); setDetail(null); setError(null); setNotice(null); setTab("inbox");
+    localStorage.setItem("ro_ws", next); setWsSlug(next); setSelectedId(null); setDetail(null); setError(null); setNotice(null);
   };
   const select = (id: string) => {
     if (notice?.requestId && notice.requestId !== id) setNoticeFlash(null);
-    setSelectedId(id); setTab("request");
+    setSelectedId(id); setPane("request");
   };
+  const setIntroOpen = (open: boolean) => { setIntro(open); if (open) localStorage.removeItem(INTRO_KEY); else localStorage.setItem(INTRO_KEY, "1"); };
 
   const loadMeta = useCallback(async () => {
     try {
@@ -130,21 +113,42 @@ export default function App() {
   const loadRequests = useCallback(async () => {
     if (!slug) return;
     setLoading(true);
-    try { setRequests((await api.requests(slug, filters)).requests); }
-    catch (e) { setError((e as Error).message); }
-    finally { setLoading(false); }
-  }, [slug, filters]);
+    try {
+      let rows = (await api.requests(slug, filters)).requests;
+      if (prepare) {
+        const copied = new Set(rows.map((r) => r.source_request_id));
+        const todo = rows.filter((r) => r.is_template && !copied.has(r.id));
+        if (todo.length) {
+          if (!prepared.current.has(slug)) prepared.current.set(slug, (async () => { for (const r of todo) await api.run(slug, r.id); })());
+          await prepared.current.get(slug);
+          rows = (await api.requests(slug, filters)).requests;
+        }
+        rows = visitorQueue(rows, ws);
+      }
+      if (slugRef.current !== slug) return; // switched company while loading
+      setRequests(rows);
+      if (!selectedRef.current) {
+        const first = rows.find((r) => r.scenario_key && r.scenario_key === scenario.current) ?? rows[0];
+        if (first) setSelectedId(first.id);
+      }
+      setLoading(false);
+    } catch (e) { setLoading(false); setError((e as Error).message); }
+  }, [slug, filters, prepare]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { loadMeta(); }, [loadMeta]);
   // Reload when returning from setup too: document or rule changes there can mark requests stale.
   useEffect(() => { if (view === "inbox") loadRequests(); }, [loadRequests, view]);
   useEffect(() => {
     if (!slug || !selectedId) { setDetail(null); return; }
-    api.request(slug, selectedId).then(setDetail).catch((e: ApiError) => {
+    if (view !== "inbox") return;
+    let current = true;
+    api.request(slug, selectedId).then((d) => { if (current) setDetail(d); }).catch((e: ApiError) => {
+      if (!current) return;
       setDetail(null);
       if (e.status === 404) setSelectedId(null); else setError(e.message);
     });
-  }, [slug, selectedId, view]);
+    return () => { current = false; };
+  }, [slug, selectedId, view, epoch]);
 
   async function act(kind: string, fn: () => Promise<RequestDetail>, okMessage?: (d: RequestDetail) => string | null,
     target?: { id: string; subject: string }) {
@@ -159,10 +163,12 @@ export default function App() {
       if (!target || selectedRef.current === target.id) {
         setDetail(d);
         setSelectedId(d.id);
-        setTab("request");
+        setPane("request");
       }
+      // The request itself shows its new state; only say more if the reviewer has moved on, or it failed.
       const msg = okMessage?.(d);
-      if (msg) (d.state === "failed" ? setError : setNotice)(msg, d); // a failed execution is actionable: keep it until resolved
+      if (msg && d.state === "failed") setError(msg, d);
+      else if (msg && target && selectedRef.current !== target.id) setNotice(msg, d);
       await loadRequests();
       return true;
     } catch (e) {
@@ -170,19 +176,28 @@ export default function App() {
       setError(kind === "edit" ? `${msg} Your edits are still in the editor.` : msg, target ?? null);
       if (target) api.request(slug, target.id).then((d) => setDetail((cur) => (cur?.id === d.id ? d : cur))).catch(() => undefined);
       return false;
-    } finally { inFlight.current = false; setBusy(false); setBusyAction(null); setRunning(null); }
+    } finally { inFlight.current = false; setBusy(false); setBusyAction(null); }
   }
-  const runScenario = (s: Scenario) => {
-    if (view !== "inbox") go("inbox");
-    setRunning(s.label); setTab("request");
-    return act("scenario", () => api.runScenario(slug, s.key), (d) => d.state === "awaiting_review" ? "Proposal ready for review." : null);
+  /** A second approval of the same version: the server refuses it, and that refusal is the result to show. */
+  const approveAgain = async (d: RequestDetail) => {
+    if (inFlight.current) return false;
+    inFlight.current = true; setBusy(true); setBusyAction("again");
+    try {
+      await api.approve(slug, d.id, d.proposal!.version.id, d.proposal!.version.action_hash);
+      return false;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) { setError((e as Error).message, d); return false; }
+      const now = await api.request(slug, d.id);
+      setDetail((cur) => (cur?.id === now.id ? now : cur));
+      return true;
+    } finally { inFlight.current = false; setBusy(false); setBusyAction(null); }
   };
   const cite = async (id: string) => { try { setPassage(await api.passage(slug, id)); } catch (e) { setError((e as Error).message); } };
 
   const outcome = (d: RequestDetail) =>
     d.state === "completed" ? (d.executions.at(-1)?.action_type === "none" ? "Reply draft approved; no ticket change."
-      : `Approved. ${completedTitle(d.executions.at(-1)?.action_type, d.tickets, executionResult(d))}.`)
-    : d.state === "failed" ? "Execution failed. Details are under Activity; retrying is safe." : null;
+      : `Approved. ${completedTitle(d.executions.at(-1)?.action_type, d.tickets, executionResult(d.timeline))}.`)
+    : d.state === "failed" ? "Execution failed. Retrying is safe." : null;
 
   if (fatal) {
     return (
@@ -198,94 +213,85 @@ export default function App() {
   }
 
   const target = detail ? { id: detail.id, subject: detail.subject } : undefined;
-  const signedIn = !!meta?.reviewer;
-  const isReviewer = signedIn && !!ws?.is_member; // reviewer access is per workspace
-  const scenarios = ws?.demo_scenarios ?? [];
-  const tabs: { t: Tab; label: string }[] = [{ t: "inbox", label: "Inbox" }, { t: "request", label: "Request" }, { t: "details", label: "Details" }];
+  const reset = async () => {
+    setBusy(true);
+    try {
+      await api.resetDemo();
+      prepared.current.clear(); scenario.current = null; selectedRef.current = null;
+      const first = meta?.workspaces[0]?.slug ?? slug;
+      localStorage.removeItem("ro_ws");
+      clearList(); setSelectedId(null); setDetail(null); setEpoch((n) => n + 1); setError(null); setPane("list"); setHood(false); setIntroOpen(true);
+      if (view !== "inbox") go("inbox");
+      if (first === slug) { if (view === "inbox") await loadRequests(); } else setWsSlug(first);
+      setNotice("Demo reset. Every request is back to its first draft.");
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden md:flex-row">
-      <Rail view={view} go={go} signedIn={signedIn} isReviewer={isReviewer} meta={meta} ws={ws} busy={busy}
-        onAiStatus={() => setDialog("ai")} onSignIn={() => setDialog("login")}
-        onSignOut={async () => { await api.logout(); setSelectedId(null); go("inbox"); await loadMeta(); }}
-        onReset={async () => {
-          setBusy(true);
-          try { await api.resetDemo(); setSelectedId(null); setNotice("Your demo session was reset. Other visitors are unaffected."); await loadRequests(); }
-          catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-        }} />
+    <div className="flex h-[100dvh] flex-col overflow-hidden">
+      <Header view={view} go={go} meta={meta} ws={ws} isReviewer={isReviewer} busy={busy} hood={hood && view === "inbox"}
+        onHood={() => { if (view !== "inbox") { go("inbox"); setHood(true); } else setHood(!hood); if (!hood) setPane("request"); }}
+        onWorkspace={(next) => { switchWorkspace(next); if (view === "how") go("inbox"); }} onReset={reset}
+        onNewRequest={() => { if (view !== "inbox") go("inbox"); setDialog("new"); }} onAiStatus={() => setDialog("ai")} onSignIn={() => setDialog("login")}
+        onSignOut={async () => { await api.logout(); clearList(); setSelectedId(null); go("inbox"); await loadMeta(); }} />
+      <FlashBar error={error} notice={notice} currentId={selectedId}
+        onOpen={(id) => { if (view !== "inbox") go("inbox"); select(id); }}
+        onDismiss={() => { setError(null); setNotice(null); }} />
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar meta={meta} ws={ws} slug={slug} onWorkspace={switchWorkspace} query={query} setQuery={setQuery} showInboxTools={view === "inbox"}
-          scenarios={scenarios} busy={busy} onRunScenario={runScenario} onNewRequest={() => setDialog("new")} />
-        <FlashBar error={error} notice={notice} currentId={selectedId}
-          onOpen={(id) => { if (view !== "inbox") go("inbox"); select(id); }}
-          onDismiss={() => { setError(null); setNotice(null); }} />
+      {view === "how" && <HowItWorks onOpenInbox={() => go("inbox")} />}
+      {view === "dashboard" && (
+        <div className="pane-scroll min-h-0 flex-1 overflow-y-auto">
+          <DashboardView key={slug + (isReviewer ? ":r" : ":v")} ws={slug} onOpenInbox={() => go("inbox")} />
+        </div>
+      )}
+      {view === "setup" && (
+        <SetupView meta={meta} ws={ws ?? null} signedIn={signedIn} onSignIn={() => setDialog("login")}
+          onWorkspaceCreated={async (newSlug) => { await loadMeta(); switchWorkspace(newSlug); }}
+          onMetaChanged={loadMeta} onOpenInbox={() => go("inbox")} />
+      )}
 
-        {view === "dashboard" ? (
-          <div className="pane-scroll min-h-0 flex-1 overflow-y-auto">
-            <DashboardView key={slug + (isReviewer ? ":r" : ":v")} ws={slug} onOpenInbox={() => go("inbox")} />
+      {/* Stays mounted behind the other views so an open request, or an edit in progress, is still there on return. */}
+      <div className={view === "inbox" ? "contents" : "hidden"}>
+        {intro && <div className={pane === "request" ? "max-lg:hidden" : ""}><IntroBanner onDismiss={() => setIntroOpen(false)} /></div>}
+        <main className="flex min-h-0 flex-1">
+          <div className={`${pane === "list" ? "block" : "hidden"} min-h-0 w-full border-line lg:block lg:w-80 lg:shrink-0 lg:border-r`}>
+            <Inbox requests={requests} selectedId={selectedId} onSelect={select} loading={loading} filters={filters} setFilters={setFilters} reviewer={isReviewer} />
           </div>
-        ) : view === "setup" ? (
-          <SetupView meta={meta} ws={ws ?? null} signedIn={signedIn} onSignIn={() => setDialog("login")}
-            onWorkspaceCreated={async (newSlug) => { await loadMeta(); switchWorkspace(newSlug); }}
-            onMetaChanged={loadMeta} onOpenInbox={() => go("inbox")} />
-        ) : (
-          <>
-            <div role="tablist" aria-label="Workspace panels" className="flex shrink-0 border-b border-line bg-surface px-2 lg:hidden">
-              {tabs.map(({ t, label }) => (
-                <button key={t} role="tab" aria-selected={tab === t} data-testid={`tab-${t}`} onClick={() => setTab(t)}
-                  disabled={t !== "inbox" && !detail && !running}
-                  className={`relative h-10 flex-1 text-ui font-medium transition-colors disabled:text-fg-subtle/50 ${tab === t ? "text-fg" : "text-fg-subtle hover:text-fg"}`}>
-                  {label}
-                  {tab === t && <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-accent" />}
-                </button>
-              ))}
-            </div>
-            <main className="relative grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[18.5rem_minmax(0,1fr)] xl:grid-cols-[18.5rem_minmax(0,1fr)_20rem] min-[1400px]:grid-cols-[20rem_minmax(0,1fr)_22rem]">
-              <div className={`${tab === "inbox" ? "block" : "hidden"} min-h-0 border-line lg:block lg:border-r`}>
-                <Inbox requests={requests} selectedId={selectedId} onSelect={select} filters={filters} setFilters={setFilters}
-                  scopeLabel={isReviewer ? "Workspace queue" : "Your session"}
-                  scopeHelp={isReviewer ? "Requests in this workspace's real queue. Changes here are visible to other reviewers." : "Requests you created in your private demo sandbox. Only this browser session can see them; Reset my demo clears them."}
-                  loading={loading} query={query} />
-              </div>
-              <div className={`${tab === "request" ? "block" : "hidden"} min-h-0 lg:block`}>
-                {running ? <Processing label={running} />
-                  : detail ? (
-                  <RequestPane
-                    key={detail.id + (detail.proposal?.current_version ?? 0) + detail.state}
-                    detail={detail} groups={ws?.ticket_groups ?? []} busy={busy} busyAction={busyAction}
-                    onOpenDetails={() => setDrawer(true)}
-                    onCite={cite}
-                    onRun={() => act("run", () => api.run(slug, detail.id),
-                      (d) => d.state === "awaiting_review" ? "Proposal ready for review." : null, target)}
-                    onEdit={(changes) => act("edit", () => api.edit(slug, detail.id, { base_version: detail.proposal!.current_version, ...changes }),
-                      (d) => `Saved version ${d.proposal?.current_version}. It needs a new approval.`, target)}
-                    onApprove={() => act("approve", () => api.approve(slug, detail.id, detail.proposal!.version.id, detail.proposal!.version.action_hash), outcome, target)}
-                    onReject={(reason) => act("reject", () => api.reject(slug, detail.id, detail.proposal!.version.id, reason), () => "Proposal rejected. No ticket was changed.", target)}
-                    onRetry={() => act("retry", () => api.retry(slug, detail.id), outcome, target)}
-                    onEscalateInternal={() => act("escalate", () => api.escalateInternal(slug, detail.id), outcome, target)}
-                  />
-                ) : <EmptyRequest scenarios={scenarios} busy={busy} onRun={runScenario} />}
-              </div>
-              {drawer && detail && <div aria-hidden className="fixed inset-0 z-30 hidden bg-fg/25 lg:block xl:hidden" onClick={() => setDrawer(false)} />}
-              <div className={`${tab === "details" ? "flex" : "hidden"} min-h-0 flex-col border-line xl:flex xl:border-l ${drawer && detail
-                ? "anim-sheet lg:fixed lg:inset-y-0 lg:right-0 lg:z-40 lg:flex lg:w-[22rem] lg:bg-canvas lg:shadow-sheet xl:static xl:z-auto xl:w-auto xl:shadow-none"
-                : "lg:hidden"}`}>
-                <div className="hidden shrink-0 items-center justify-between border-b border-line bg-surface px-4 py-2 lg:flex xl:hidden">
-                  <span className="text-ui font-semibold text-fg">Details</span>
-                  <IconButton icon={X} label="Close details" onClick={() => setDrawer(false)} />
-                </div>
-                <div className="min-h-0 flex-1">
-                  <EvidencePane detail={running ? null : detail} onCite={cite} />
+          <div className={`${pane === "request" ? "block" : "hidden"} min-h-0 min-w-0 flex-1 lg:block`}>
+            {detail && ws ? (
+              <RequestPane key={`${epoch}:${detail.id}`} detail={detail} ws={ws} busy={busy} busyAction={busyAction}
+                other={meta?.workspaces.find((w) => w.slug !== slug && w.demo_scenarios.some((s) => s.key === detail.scenario_key))}
+                onBack={() => setPane("list")} onSwitch={switchWorkspace} onCite={cite}
+                onRun={() => act("run", () => api.run(slug, detail.id), undefined, target)}
+                onEdit={(changes) => act("edit", () => api.edit(slug, detail.id, { base_version: detail.proposal!.current_version, ...changes }),
+                  (d) => `Saved version ${d.proposal?.current_version}. It needs a new approval.`, target)}
+                onApprove={() => act("approve", () => api.approve(slug, detail.id, detail.proposal!.version.id, detail.proposal!.version.action_hash), outcome, target)}
+                onApproveAgain={() => approveAgain(detail)}
+                onReject={(reason) => act("reject", () => api.reject(slug, detail.id, detail.proposal!.version.id, reason), () => "Proposal rejected. No ticket was created.", target)}
+                onRetry={() => act("retry", () => api.retry(slug, detail.id), outcome, target)}
+                onEscalateInternal={() => act("escalate", () => api.escalateInternal(slug, detail.id), outcome, target)} />
+            ) : (
+              <div className="h-full bg-canvas px-6 pt-8" role="status" aria-label={loading || selectedId ? "Loading request" : undefined}>
+                <div className="mx-auto max-w-[48rem]">
+                  {loading || selectedId ? <><div className="anim-skeleton h-7 w-2/3 rounded-md bg-sunken" /><div className="anim-skeleton mt-4 h-40 rounded-xl bg-sunken" /><div className="anim-skeleton mt-4 h-80 rounded-xl bg-sunken" /></>
+                    : <p className="text-ui text-fg-muted">No requests in this workspace yet.</p>}
                 </div>
               </div>
-            </main>
-          </>
-        )}
+            )}
+          </div>
+          {hood && (
+            <>
+              <div aria-hidden className="fixed inset-0 z-30 bg-fg/30 xl:hidden" onClick={() => setHood(false)} />
+              <div className="anim-sheet fixed inset-y-0 right-0 z-40 w-[min(26rem,100vw)] shadow-sheet xl:static xl:z-auto xl:w-[25rem] xl:shrink-0 xl:shadow-none">
+                <UnderTheHood detail={detail} workspace={slug} onClose={() => setHood(false)} onCite={cite} />
+              </div>
+            </>
+          )}
+        </main>
       </div>
 
       {passage && <PassageModal passage={passage} onClose={() => setPassage(null)} />}
-      {dialog === "login" && <LoginDialog onClose={() => setDialog(null)} onDone={async () => { setSelectedId(null); await loadMeta(); await loadRequests(); }} />}
+      {dialog === "login" && <LoginDialog onClose={() => setDialog(null)} onDone={async () => { clearList(); setSelectedId(null); selectedRef.current = null; await loadMeta(); await loadRequests(); }} />}
       {dialog === "ai" && slug && <AiStatusDialog ws={slug} onClose={() => setDialog(null)} />}
       {dialog === "new" && slug && meta && <NewRequestDialog ws={slug} mode={meta.effective_mode} onClose={() => setDialog(null)} onCreated={async (id) => { select(id); await loadRequests(); }} />}
     </div>

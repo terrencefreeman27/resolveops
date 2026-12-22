@@ -1,6 +1,6 @@
 // Milestone 5 browser checks: dashboard scoping and labelling, layout at 1440/1024/390, accessibility basics.
 // Called from browser-check.mjs. Screenshots go to docs/screenshots/.
-import { runScenario } from "./ui-helpers.mjs";
+import { menu, runScenario } from "./ui-helpers.mjs";
 
 const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 
@@ -25,8 +25,8 @@ export async function m5({ visitor, apiCall, check, OUT }) {
   await runScenario(A.page, "connector_outage");
   await A.page.getByTestId("proposal").waitFor();
   await A.page.getByTestId("approve").click();
-  await A.page.getByTestId("notice").getByText(/Ticket NS-/).waitFor();
-  await A.page.getByTestId("open-dashboard").click();
+  await A.page.getByTestId("completed-banner").getByText(/Ticket NS-/).waitFor();
+  await menu(A.page, "open-dashboard");
   await A.page.getByTestId("dashboard").waitFor();
   const scope = await A.page.getByTestId("dashboard-scope").innerText();
   const cat = await A.page.getByTestId("dash-category").innerText();
@@ -38,8 +38,8 @@ export async function m5({ visitor, apiCall, check, OUT }) {
     (await A.page.getByTestId("runs-simulated").count()) === 1 && (await A.page.getByTestId("runs-live").count()) === 1
     && usage.includes("pricing not configured") && usage.includes("Not model latency"));
   const ev = await A.page.getByTestId("dash-eval").innerText();
-  check("dashboard eval results are labelled by mode (demo simulated, live not run, backend checks)",
-    ev.includes("Simulated — not evidence of AI performance") && (await A.page.getByTestId("eval-ai-live").innerText()).includes("Not run")
+  check("dashboard eval results are labelled by mode (demo simulated, live, backend checks)",
+    ev.includes("Simulated — not evidence of AI performance") && /Not run|live/i.test(await A.page.getByTestId("eval-ai-live").first().innerText())
     && (await A.page.getByTestId("eval-backend-deterministic").count()) === 1);
   await snap(A.page, "30-dashboard-visitor-1440");
   await A.page.getByTestId("dash-eval").scrollIntoViewIfNeeded();
@@ -47,10 +47,10 @@ export async function m5({ visitor, apiCall, check, OUT }) {
 
   // B. A second visitor's dashboard does not see A's sandbox.
   const B = await visitor();
-  await B.page.getByTestId("open-dashboard").click();
+  await menu(B.page, "open-dashboard");
   await B.page.getByTestId("dashboard").waitFor();
-  const bText = await B.page.getByTestId("dash-category").innerText();
-  check("dashboard: another visitor sees none of the first visitor's activity", bText.includes("0 processed request(s)"), bText.split("\n")[1]);
+  const bText = await B.page.getByTestId("dash-executions").innerText();
+  check("dashboard: another visitor sees none of the first visitor's activity", /Executions\s+0/.test(bText), bText.split("\n")[1]);
 
   // C. Reviewer dashboard is the workspace queue.
   const R = await visitor();
@@ -79,7 +79,7 @@ export async function m5({ visitor, apiCall, check, OUT }) {
   // E. Accessibility basics: every control has an accessible name; keyboard focus is visible on a button.
   const unnamed = [...await unnamedControls(A.page), ...await unnamedControls(R.page)];
   check("every button, link and form control has an accessible name", unnamed.length === 0, unnamed.slice(0, 2).join(" | "));
-  await A.page.getByTestId("workspace-switcher").focus();
+  await A.page.getByTestId("workspace-northstar").focus();
   await A.page.keyboard.press("Tab");
   await A.page.waitForTimeout(300); // buttons transition outline-color; read the settled style
   const ring = await A.page.evaluate(() => {

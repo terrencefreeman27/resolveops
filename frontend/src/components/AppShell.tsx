@@ -1,16 +1,15 @@
 import type { ReactNode } from "react";
 import {
-  Building2, ChartColumn, ChevronDown, CircleAlert, CircleCheck, FlaskConical, Gauge, Inbox, LogIn, LogOut, Plus, Radio, RotateCcw,
-  Search, Settings2, Sparkles, UserRound, X,
+  ChartColumn, ChevronDown, CircleAlert, CircleCheck, FlaskConical, Gauge, LogIn, LogOut, Plus, Radio, RotateCcw, Settings2, Terminal, X,
 } from "lucide-react";
-import type { Meta, Scenario, Workspace } from "../api";
-import { Button, HelpTip, IconButton, MenuItem, Popover } from "./ui";
+import { STANDALONE, type Meta, type Workspace } from "../api";
+import { HelpTip, IconButton, MenuItem, Popover } from "./ui";
 
-export type View = "inbox" | "setup" | "dashboard";
+export type View = "inbox" | "how" | "setup" | "dashboard";
 
 function Mark() {
   return (
-    <span className="grid size-8 place-items-center rounded-md bg-accent text-white shadow-xs" aria-hidden>
+    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-white shadow-xs" aria-hidden>
       <svg viewBox="0 0 20 20" className="size-[18px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M5 15V5h5.5a3 3 0 0 1 0 6H5" /><path d="m10.5 11 4.5 4" />
       </svg>
@@ -18,73 +17,126 @@ function Mark() {
   );
 }
 
-/** Compact dark navigation rail (vertical from md, a top strip below). */
-export function Rail({ view, go, signedIn, isReviewer, meta, ws, busy, onAiStatus, onSignIn, onSignOut, onReset }: {
-  view: View; go: (v: View) => void; signedIn: boolean; isReviewer: boolean; meta: Meta | null; ws: Workspace | undefined; busy: boolean;
-  onAiStatus: () => void; onSignIn: () => void; onSignOut: () => void; onReset: () => void;
-}) {
-  const nav: { v: View; label: string; icon: typeof Inbox; testId: string; show: boolean }[] = [
-    { v: "inbox", label: "Support inbox", icon: Inbox, testId: "open-inbox", show: true },
-    { v: "dashboard", label: "Dashboard", icon: ChartColumn, testId: "open-dashboard", show: true },
-    { v: "setup", label: "Workspace setup", icon: Settings2, testId: "open-setup", show: signedIn },
-  ];
-  const who = isReviewer ? `${meta?.reviewer?.name}` : signedIn ? `${meta?.reviewer?.name}` : "Visitor";
-  const scope = isReviewer ? `Reviewer · ${ws?.name ?? ""}` : signedIn ? `Signed in · not a reviewer of ${ws?.name ?? "this workspace"}` : "Private demo sandbox";
+/** Company switcher: both companies side by side in the demo, a menu once a reviewer has more workspaces. */
+function CompanySwitcher({ workspaces, slug, onSwitch }: { workspaces: Workspace[]; slug: string; onSwitch: (slug: string) => void }) {
+  if (workspaces.length > 2) {
+    return (
+      <label className="min-w-0">
+        <span className="sr-only">Company workspace</span>
+        <select data-testid="workspace-switcher" value={slug} onChange={(e) => onSwitch(e.target.value)}
+          className="h-9 w-full max-w-56 truncate rounded-lg border-0 bg-surface pl-3 pr-8 text-ui font-medium text-fg ring-1 ring-inset ring-line-strong hover:bg-canvas">
+          {workspaces.map((w) => <option key={w.slug} value={w.slug}>{w.name}</option>)}
+        </select>
+      </label>
+    );
+  }
   return (
-    <nav aria-label="Primary" className="on-rail flex shrink-0 items-center gap-1 bg-rail px-2 py-1.5 md:w-14 md:flex-col md:px-0 md:py-3">
-      <span className="mr-2 md:mb-3 md:mr-0" title="ResolveOps"><Mark /><span className="sr-only">ResolveOps</span></span>
-      {nav.filter((n) => n.show).map((n) => (
-        <IconButton key={n.v} tone="rail" icon={n.icon} label={n.label} data-testid={n.testId} aria-current={view === n.v ? "page" : undefined}
-          onClick={() => go(n.v)} className="size-9" />
-      ))}
-      <span className="flex-1" />
-      {isReviewer && <IconButton tone="rail" icon={Gauge} label="AI status" data-testid="ai-status-open" onClick={onAiStatus} className="size-9" />}
-      <Popover label="Account" align="start" width={280} testId="account-panel"
-        trigger={({ ref, open, toggle, id }) => (
-          <button ref={ref} onClick={toggle} aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`Account: ${who}`} title="Account"
-            data-testid="account-menu"
-            className="grid size-9 place-items-center rounded-md text-rail-fg transition-colors hover:bg-rail-hover hover:text-white aria-expanded:bg-rail-hover">
-            <span className={`grid size-7 place-items-center rounded-full text-2xs font-semibold ${signedIn ? "bg-accent text-white" : "bg-rail-hover text-rail-fg ring-1 ring-white/15"}`}>
-              {signedIn ? (meta?.reviewer?.name ?? "R").split(" ").map((s) => s[0]).join("").slice(0, 2) : <UserRound aria-hidden className="size-3.5" strokeWidth={2} />}
-            </span>
+    <div role="group" aria-label="Company workspace" data-testid="workspace-switcher" className="flex min-w-0 items-center gap-1 max-sm:w-full">
+      {workspaces.map((w) => {
+        const on = w.slug === slug;
+        return (
+          <button key={w.slug} type="button" aria-pressed={on} data-testid={`workspace-${w.slug}`} onClick={() => { if (!on) onSwitch(w.slug); }}
+            className={`flex h-9 min-w-0 items-center justify-center gap-2 rounded-lg px-2.5 text-ui font-medium transition-colors max-sm:flex-1 ${on
+              ? "bg-accent-soft text-accent-strong ring-1 ring-inset ring-accent-line" : "text-fg-muted hover:bg-sunken hover:text-fg"}`}>
+            <span aria-hidden className={`grid size-5 shrink-0 place-items-center rounded text-xs font-semibold ${on ? "bg-accent text-white" : "bg-sunken text-fg-muted"}`}>{w.name[0]}</span>
+            <span className="truncate">{w.name}</span>
           </button>
-        )}>
-        {(close) => (
+        );
+      })}
+    </div>
+  );
+}
+
+/** Reviewer features that need the server: one menu, so the product header stays about support work. */
+function MoreMenu({ meta, ws, isReviewer, go, onNewRequest, onAiStatus, onSignIn, onSignOut }: {
+  meta: Meta | null; ws: Workspace | undefined; isReviewer: boolean; go: (v: View) => void;
+  onNewRequest: () => void; onAiStatus: () => void; onSignIn: () => void; onSignOut: () => void;
+}) {
+  const reviewer = meta?.reviewer;
+  return (
+    <Popover label="Workspace menu" align="end" width={280} testId="account-panel"
+      trigger={({ ref, open, toggle, id }) => (
+        <button ref={ref} type="button" onClick={toggle} aria-expanded={open} aria-controls={open ? id : undefined} data-testid="account-menu"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-ui font-medium text-fg-muted transition-colors hover:bg-sunken hover:text-fg aria-expanded:bg-sunken">
+          {reviewer ? reviewer.name.split(" ")[0] : "Menu"}<ChevronDown aria-hidden className="size-3.5" strokeWidth={2} />
+        </button>
+      )}>
+      {(close) => {
+        const pick = (fn: () => void) => () => { close(); fn(); };
+        return (
           <div>
             <div className="border-b border-line px-2.5 pb-2.5 pt-2">
-              <p className="text-ui font-semibold text-fg" data-testid="scope">{isReviewer ? `${meta?.reviewer?.name}, reviewer` : signedIn ? meta?.reviewer?.name : "Visitor, private demo sandbox"}</p>
-              <p className="mt-0.5 text-xs text-fg-subtle">{signedIn ? `${meta?.reviewer?.email} · ${scope}` : "Not signed in"}</p>
-              {!signedIn && <p className="mt-1.5 text-xs leading-snug text-fg-muted">Your requests and tickets are private to this browser session. Other visitors never see them.</p>}
+              <p className="text-ui font-semibold text-fg" data-testid="scope">{isReviewer ? `${reviewer?.name}, reviewer` : reviewer ? reviewer.name : "Visitor, private demo sandbox"}</p>
+              <p className="mt-0.5 text-xs leading-snug text-fg-subtle">{isReviewer ? `${reviewer?.email} · ${ws?.name}`
+                : reviewer ? `${reviewer.email} · not a reviewer of ${ws?.name ?? "this workspace"}` : "Your requests and tickets are private to this browser."}</p>
             </div>
             <div className="pt-1">
-              {!isReviewer && (
-                <MenuItem icon={RotateCcw} data-testid="reset-demo" disabled={busy} hint="Deletes your session's requests and tickets."
-                  onClick={() => { close(); onReset(); }}>Reset my demo</MenuItem>
-              )}
-              {signedIn
-                ? <MenuItem icon={LogOut} onClick={() => { close(); onSignOut(); }}>Sign out</MenuItem>
-                : <MenuItem icon={LogIn} hint="Reviewers work on the real workspace queue." onClick={() => { close(); onSignIn(); }}>Reviewer sign-in</MenuItem>}
+              <MenuItem icon={Plus} data-testid="new-request" onClick={pick(onNewRequest)}>New request</MenuItem>
+              <MenuItem icon={ChartColumn} data-testid="open-dashboard" onClick={pick(() => go("dashboard"))}>Dashboard</MenuItem>
+              {reviewer && <MenuItem icon={Settings2} data-testid="open-setup" onClick={pick(() => go("setup"))}>Workspace setup</MenuItem>}
+              {isReviewer && <MenuItem icon={Gauge} data-testid="ai-status-open" onClick={pick(onAiStatus)}>AI status</MenuItem>}
+              {reviewer
+                ? <MenuItem icon={LogOut} onClick={pick(onSignOut)}>Sign out</MenuItem>
+                : <MenuItem icon={LogIn} hint="Reviewers work on the real workspace queue." onClick={pick(onSignIn)}>Reviewer sign-in</MenuItem>}
             </div>
           </div>
+        );
+      }}
+    </Popover>
+  );
+}
+
+export function Header(props: {
+  view: View; go: (v: View) => void; meta: Meta | null; ws: Workspace | undefined; isReviewer: boolean; busy: boolean;
+  hood: boolean; onHood: () => void; onWorkspace: (slug: string) => void; onReset: () => void;
+  onNewRequest: () => void; onAiStatus: () => void; onSignIn: () => void; onSignOut: () => void;
+}) {
+  const { view, go, meta, ws, isReviewer, busy, hood } = props;
+  const tab = (v: View, label: string, testId: string) => (
+    <button type="button" aria-current={view === v ? "page" : undefined} onClick={() => go(v)} data-testid={testId}
+      className={`h-7 whitespace-nowrap rounded-md px-3 text-ui font-medium transition-colors ${view === v ? "bg-surface text-fg shadow-xs ring-1 ring-line" : "text-fg-muted hover:text-fg"}`}>{label}</button>
+  );
+  return (
+    <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-surface px-4 py-2.5">
+      <span className="flex items-center gap-2.5"><Mark /><span className="text-md font-semibold tracking-tight text-fg max-sm:sr-only">ResolveOps</span></span>
+      <nav aria-label="Primary" className="flex items-center gap-0.5 rounded-lg bg-sunken p-1 max-sm:flex-1 max-sm:justify-center">
+        {tab("inbox", "Support Inbox", "open-inbox")}
+        {tab("how", "How It Works", "open-how")}
+      </nav>
+      {meta && <CompanySwitcher workspaces={meta.workspaces} slug={ws?.slug ?? ""} onSwitch={props.onWorkspace} />}
+      <div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-2 max-sm:ml-0 max-sm:w-full max-sm:[&>span:first-child]:mr-auto">
+        {STANDALONE ? (
+          <span data-testid="mode-banner" data-mode="demo" className="inline-flex h-7 items-center rounded-full bg-sunken px-3 text-xs font-medium text-fg-muted">Demo mode · Sample data · No sign-in</span>
+        ) : <ModeIndicator meta={meta} />}
+        {!isReviewer && (
+          <button type="button" data-testid="reset-demo" title="Reset demo" disabled={busy} onClick={props.onReset}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-ui font-medium text-fg-muted transition-colors hover:bg-sunken hover:text-fg disabled:opacity-60">
+            <RotateCcw aria-hidden className="size-4" strokeWidth={1.75} /><span className="max-sm:sr-only">Reset demo</span>
+          </button>
         )}
-      </Popover>
-    </nav>
+        <button type="button" aria-pressed={hood} data-testid="hood-toggle" title="Under the hood" onClick={props.onHood}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-ui font-medium transition-colors ${hood ? "bg-fg text-white" : "text-fg ring-1 ring-inset ring-line-strong hover:bg-canvas"}`}>
+          <Terminal aria-hidden className="size-4" strokeWidth={1.75} /><span className="max-sm:sr-only">Under the hood</span>
+        </button>
+        {!STANDALONE && <MoreMenu {...props} />}
+      </div>
+    </header>
   );
 }
 
 /** The demo/live label: always visible, with the full explanation one click away. */
-export function ModeIndicator({ meta }: { meta: Meta | null }) {
+function ModeIndicator({ meta }: { meta: Meta | null }) {
   let tone = "bg-sunken text-fg-muted";
   let icon = Radio;
   let label = "Connecting";
   let help: ReactNode = "Checking the server's AI mode.";
   if (meta?.mode === "demo") {
-    tone = "bg-warn-soft text-warn"; icon = FlaskConical; label = "Demo mode · Simulated AI";
+    icon = FlaskConical; label = "Demo mode · Simulated AI";
     help = <>Outputs are deterministic fixtures on synthetic data. {meta.github_issues
       ? "Approved escalations in workspaces using GitHub Issues create real issues in the configured test repository."
       : "Tickets are internal only."} Nothing changes until a reviewer approves.</>;
   } else if (meta && meta.effective_mode === "demo") {
-    tone = "bg-warn-soft text-warn"; icon = FlaskConical; label = "Demo mode · Simulated AI";
+    icon = FlaskConical; label = "Demo mode · Simulated AI";
     help = "The server runs live, but visitors stay on simulated AI. Live model calls are limited to signed-in reviewers.";
   } else if (meta && !meta.live_configured) {
     tone = "bg-danger-soft text-danger"; icon = CircleAlert; label = "Live mode · API key missing";
@@ -96,78 +148,25 @@ export function ModeIndicator({ meta }: { meta: Meta | null }) {
   const Icon = icon;
   return (
     <span className="inline-flex min-w-0 items-center gap-1">
-      <span className={`inline-flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold ${tone}`}
+      <span className={`inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium ${tone}`}
         data-testid="mode-banner" data-mode={meta?.effective_mode ?? ""}>
-        <Icon aria-hidden className="size-3.5 shrink-0" strokeWidth={2} />
-        <span className="truncate">{label.split(" · ")[0]}<span className={meta && meta.effective_mode === "live" ? "" : "max-sm:hidden"}>{label.includes(" · ") ? ` · ${label.split(" · ").slice(1).join(" · ")}` : ""}</span></span>
+        <Icon aria-hidden className="size-3.5 shrink-0" strokeWidth={2} /><span className="truncate">{label}</span>
       </span>
       <HelpTip label="About this mode" align="end" testId="mode-help">{help}</HelpTip>
     </span>
   );
 }
 
-export function ScenarioMenu({ scenarios, busy, onRun }: { scenarios: Scenario[]; busy: boolean; onRun: (s: Scenario) => void }) {
-  if (!scenarios.length) return null;
+/** One-sentence explanation of the product, for a first visit. */
+export function IntroBanner({ onDismiss }: { onDismiss: () => void }) {
   return (
-    <Popover label="Try a scenario" align="end" width={340} testId="scenario-panel"
-      trigger={({ ref, open, toggle, id }) => (
-        <button ref={ref} onClick={toggle} aria-expanded={open} aria-controls={open ? id : undefined} disabled={busy} data-testid="scenario-menu"
-          aria-label="Try a scenario"
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-surface px-2.5 text-ui font-medium text-fg shadow-xs ring-1 ring-inset ring-line-strong transition-colors hover:bg-canvas aria-expanded:bg-canvas disabled:cursor-not-allowed disabled:text-fg-subtle/70">
-          <Sparkles aria-hidden className="size-4 text-accent" strokeWidth={1.75} />
-          <span className="hidden sm:inline">Try a scenario</span>
-          <ChevronDown aria-hidden className="size-3.5 text-fg-subtle" strokeWidth={2} />
-        </button>
-      )}>
-      {(close) => (
-        <div>
-          <p className="px-2.5 pb-1.5 pt-2 text-xs leading-snug text-fg-subtle">Each scenario runs the real workflow on synthetic data and stops at a proposal for your review.</p>
-          {scenarios.map((s) => (
-            <MenuItem key={s.key} data-testid={`scenario-${s.key}`} hint={s.description} disabled={busy}
-              onClick={() => { close(); onRun(s); }}>{s.label}</MenuItem>
-          ))}
-        </div>
-      )}
-    </Popover>
-  );
-}
-
-export function TopBar({ meta, ws, slug, onWorkspace, query, setQuery, showInboxTools, scenarios, busy, onRunScenario, onNewRequest }: {
-  meta: Meta | null; ws: Workspace | undefined; slug: string; onWorkspace: (s: string) => void;
-  query: string; setQuery: (q: string) => void; showInboxTools: boolean;
-  scenarios: Scenario[]; busy: boolean; onRunScenario: (s: Scenario) => void; onNewRequest: () => void;
-}) {
-  return (
-    <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-3 py-2 sm:px-4">
-      <label className="relative order-1 flex min-w-0 items-center max-sm:flex-1 max-sm:basis-[calc(100%-9.5rem)]">
-        <span className="sr-only">Workspace</span>
-        <Building2 aria-hidden className="pointer-events-none absolute left-2 size-4 text-fg-subtle" strokeWidth={1.75} />
-        <select data-testid="workspace-switcher" value={slug} onChange={(e) => onWorkspace(e.target.value)} title={ws?.name}
-          className="h-8 w-full max-w-[20rem] truncate rounded-md sm:w-auto border-0 bg-transparent py-0 pl-8 pr-7 text-ui font-semibold text-fg ring-1 ring-inset ring-transparent transition-colors hover:bg-canvas hover:ring-line">
-          {meta?.workspaces.map((w) => <option key={w.slug} value={w.slug}>{w.name}{w.profile?.fictional ? " (fictional)" : ""}</option>)}
-        </select>
-      </label>
-      {showInboxTools && (
-        <label className="relative order-3 flex min-w-0 flex-1 basis-40 items-center sm:order-2 sm:max-w-xs sm:basis-32 xl:basis-48">
-          <span className="sr-only">Search requests</span>
-          <Search aria-hidden className="pointer-events-none absolute left-2.5 size-4 text-fg-subtle" strokeWidth={1.75} />
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search subject, customer or sender"
-            className="h-8 w-full rounded-md border-0 bg-canvas pl-8 pr-8 text-ui text-fg ring-1 ring-inset ring-line placeholder:text-fg-subtle hover:ring-line-strong focus:bg-surface [&::-webkit-search-cancel-button]:hidden" />
-          {query && <IconButton icon={X} label="Clear search" onClick={() => setQuery("")} className="absolute right-0.5 size-7" />}
-        </label>
-      )}
-      <div className="order-2 flex min-w-0 items-center sm:order-3 sm:ml-auto">
-        <ModeIndicator meta={meta} />
+    <section aria-label="What ResolveOps does" data-testid="intro-banner" className="flex shrink-0 items-start gap-3 border-b border-accent-line bg-accent-soft px-4 py-3 sm:px-5">
+      <div className="min-w-0 flex-1">
+        <h1 className="text-md font-semibold leading-snug text-fg [text-wrap:balance]">AI drafts the support reply and ticket action. Your team approves before anything happens.</h1>
+        <p className="mt-0.5 text-ui text-fg-muted">Try it with two sample companies: the same customer message gets a different answer from each.</p>
       </div>
-      <div className="order-4 flex items-center gap-2">
-        {showInboxTools && <ScenarioMenu scenarios={scenarios} busy={busy} onRun={onRunScenario} />}
-        {showInboxTools && (
-          <Button variant="primary" icon={Plus} onClick={onNewRequest} disabled={!slug} aria-label="New request" className="max-sm:w-8 max-sm:px-0">
-            <span className="max-sm:hidden">New request</span>
-          </Button>
-        )}
-      </div>
-    </header>
+      <IconButton icon={X} label="Dismiss introduction" onClick={onDismiss} className="hover:bg-surface" />
+    </section>
   );
 }
 
@@ -184,7 +183,7 @@ export function FlashBar({ error, notice, currentId, onOpen, onDismiss }: {
   if (!f) return null;
   const elsewhere = !!f.requestId && f.requestId !== currentId;
   return (
-    <div className={`flex shrink-0 items-center gap-2.5 border-b px-4 py-1.5 text-ui ${error ? "border-danger-line bg-danger-soft text-danger" : "border-accent-line bg-accent-soft text-accent-strong"}`}
+    <div className={`flex shrink-0 items-center gap-2.5 border-b px-4 py-1.5 text-ui ${error ? "border-danger-line bg-danger-soft text-danger" : "border-ok-line bg-ok-soft text-ok"}`}
       role={error ? "alert" : "status"} data-testid={error ? "error" : "notice"} data-request-id={f.requestId ?? ""}>
       {error ? <CircleAlert aria-hidden className="size-4 shrink-0" strokeWidth={2} /> : <CircleCheck aria-hidden className="size-4 shrink-0" strokeWidth={2} />}
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">

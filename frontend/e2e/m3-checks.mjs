@@ -1,11 +1,6 @@
 // Milestone 3 browser checks: reviewer onboarding, document lifecycle + stale proposals, second company,
 // and visitors locked out of onboarding. Called from browser-check.mjs with its helpers.
-import { runScenario } from "./ui-helpers.mjs";
-
-const latestId = (page, ws) => page.evaluate(async (ws) => {
-  const d = await (await fetch(`/api/w/${ws}/requests`)).json();
-  return d.requests.filter((x) => !x.is_template).sort((a, b) => b.received_at.localeCompare(a.received_at))[0]?.id;
-}, ws);
+import { latestId, menu, runScenario } from "./ui-helpers.mjs";
 
 const file = (name, text) => ({ name, mimeType: name.endsWith(".md") ? "text/markdown" : "application/octet-stream", buffer: Buffer.from(text) });
 
@@ -92,11 +87,11 @@ export async function m3({ visitor, apiCall, check, OUT, expectedHttp }) {
   await R.page.getByTestId("open-inbox").click();
   await runScenario(R.page, "access_reporting_after_upgrade");
   await R.page.getByTestId("proposal").waitFor();
-  const reqId = await latestId(R.page, "northstar");
+  const reqId = await latestId(R.page, "northstar", "access_reporting_after_upgrade");
   const before = (await apiCall(R.page, "GET", `/api/w/northstar/requests/${reqId}`)).data;
   const roles = (await apiCall(R.page, "GET", "/api/w/northstar/admin/documents")).data.documents.find((d) => d.slug === "roles-and-permissions");
   const original = (await apiCall(R.page, "GET", `/api/w/northstar/admin/documents/${roles.id}`)).data.content;
-  await R.page.getByTestId("open-setup").click();
+  await menu(R.page, "open-setup");
   await R.page.getByTestId("setup-step-3").click();
   await R.page.locator('[data-testid=doc-row][data-slug="roles-and-permissions"]').getByTestId("doc-view").click();
   await R.page.getByTestId("doc-detail").waitFor();
@@ -138,12 +133,10 @@ export async function m3({ visitor, apiCall, check, OUT, expectedHttp }) {
   const C = await visitor();
   await runScenario(C.page, "access_reporting_after_upgrade");
   await C.page.getByTestId("proposal").waitFor();
-  const ns = (await apiCall(C.page, "GET", `/api/w/northstar/requests/${await latestId(C.page, "northstar")}`)).data;
-  await C.page.getByTestId("workspace-switcher").selectOption("lumen");
-  await C.page.getByTestId("inbox").getByText("Not processed").first().waitFor();
-  await runScenario(C.page, "access_reporting_after_upgrade");
+  const ns = (await apiCall(C.page, "GET", `/api/w/northstar/requests/${await latestId(C.page, "northstar", "access_reporting_after_upgrade")}`)).data;
+  await C.page.getByTestId("compare-switch").click(); // keeps the same scenario selected
   await C.page.getByTestId("draft-reply").getByText("Scale").waitFor();
-  const ll = (await apiCall(C.page, "GET", `/api/w/lumen/requests/${await latestId(C.page, "lumen")}`)).data;
+  const ll = (await apiCall(C.page, "GET", `/api/w/lumen/requests/${await latestId(C.page, "lumen", "access_reporting_after_upgrade")}`)).data;
   const nsDocs = new Set(ns.proposal.version.content.citations.map((c) => c.document_id));
   const llDocs = ll.proposal.version.content.citations.map((c) => c.document_id);
   check("switching company: same wording, different cited docs and answer",

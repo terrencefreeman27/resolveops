@@ -37,7 +37,7 @@ export function SetupView({ meta, ws, signedIn, onSignIn, onWorkspaceCreated, on
             <li key={label}>
               <button disabled={i > 0 && !member} onClick={() => setStep(i)} data-testid={`setup-step-${i + 1}`} aria-current={step === i}
                 className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:text-fg-subtle ${step === i ? "bg-accent-soft font-medium text-fg ring-1 ring-inset ring-accent-line" : "text-fg-muted hover:bg-surface"}`}>
-                <span className={`grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${step === i ? "bg-accent text-white" : "bg-sunken text-fg-muted"}`}>{i + 1}</span>
+                <span className={`grid size-5 shrink-0 place-items-center rounded-full text-xs font-semibold ${step === i ? "bg-accent text-white" : "bg-sunken text-fg-muted"}`}>{i + 1}</span>
                 {label}
               </button>
             </li>

@@ -1,30 +1,30 @@
 // Unit-level checks for the shared status mapping and approval copy in src/labels.ts.
 // Usage: node e2e/labels-check.mjs   (Node ≥ 22.18 / 23.6 runs the .ts module natively by stripping types)
-import { approvalCopy, completedTitle, requestStatus } from "../src/labels.ts";
+import { accountPills, approvalCopy, completedTitle, plainReason, requestStatus } from "../src/labels.ts";
 
 const results = [];
 const check = (name, ok, detail = "") => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`); };
 
 // Approval copy per ticket action type and adapter.
 const none = approvalCopy({ type: "none" }, null);
-check("none: review reply draft / approve draft, no ticket change",
-  none.reviewTitle === "Review reply draft" && none.approveLabel === "Approve draft" && !none.changesTicket
-  && /Only records/.test(none.consequence) && /No ticket is created or changed/.test(none.consequence), none.consequence);
-const create = approvalCopy({ type: "create_ticket", group: "Support Tier 1", priority: "normal", status: "pending_customer" }, "internal");
-check("create_ticket (internal): names the internal ticket, group, priority and status",
-  create.approveLabel === "Approve and create ticket" && create.changesTicket
-  && create.consequence.includes("an internal ticket for Support Tier 1") && create.consequence.includes("normal priority")
-  && create.consequence.includes("waiting on customer") && !/GitHub/.test(create.consequence), create.consequence);
-const gh = approvalCopy({ type: "create_ticket", group: "Engineering", priority: "high", status: "open" }, "github");
-check("create_ticket (github): names the GitHub issue",
-  gh.approveLabel === "Approve and open GitHub issue" && gh.changesTicket && gh.consequence.includes("GitHub repository")
-  && gh.reviewTitle.includes("GitHub issue"), gh.consequence);
+check("none: approve draft, no ticket", none.approveLabel === "Approve draft" && none.consequence.includes("No ticket is created"));
+const create = approvalCopy({ type: "create_ticket", group: "Support Tier 1" }, "internal");
+check("create_ticket (internal): names the ticket and its group",
+  create.approveLabel === "Approve & create ticket" && create.consequence.includes("one ticket for Support Tier 1") && !/GitHub/.test(create.consequence));
+const gh = approvalCopy({ type: "create_ticket", group: "Engineering" }, "github");
+check("create_ticket (github): names the GitHub issue", gh.approveLabel === "Approve & open GitHub issue" && gh.consequence.includes("GitHub repository"));
 const note = approvalCopy({ type: "add_note", ticket_id: "3f0e-uuid" }, "internal");
-check("add_note: describes adding a note to the existing ticket (no raw id)",
-  note.approveLabel === "Approve and add note" && note.changesTicket && note.consequence.includes("Adds an internal note to the customer's existing ticket")
-  && !note.consequence.includes("3f0e"), note.consequence);
-check("every copy says nothing is sent to the customer",
-  [none, create, gh, note].every((c) => c.consequence.includes("nothing is sent to the customer") || c.consequence.includes("Nothing is sent to the customer")));
+check("add_note: describes the note, no raw id", note.approveLabel === "Approve & add note" && note.consequence.includes("adds one note") && !note.consequence.includes("3f0e"));
+check("every copy says the reply is for the team to send", [none, create, gh, note].every((c) => c.consequence.includes("for your team to send")));
+
+// Plain-language account facts and policy reasons.
+const pills = (facts, category, ws) => accountPills(facts, category, ws).map((p) => p.text).join(" | ");
+check("account pills reword the server's facts", pills([
+  { label: "Plan", value: "Pro · active · monthly" }, { label: "Plan change", value: "Starter → Pro, 1 day(s) ago" },
+  { label: "Users without Reporting permission", value: "7: Ben Liu, Elena Ruiz" }, { label: "Plan features", value: "dashboards, saml_sso" }], "access", "northstar")
+  === "Pro plan | Upgraded from Starter yesterday | 7 Viewers");
+check("invoice pills carry kind, amount and age", pills([{ label: "Invoice INV-1", value: "seat_addon · $205.33 · 4d ago · paid" }], "billing", "northstar") === "Seat add-on $205.33, 4 days ago");
+check("policy keys are replaced by what they mean", plainReason("disagree — plan_change.downgrade_effective: x; see eu.example") === "disagree — when a downgrade takes effect: x; see eu.example");
 
 // Completed titles come from what actually executed.
 check("completed titles reflect the executed action",
@@ -40,13 +40,9 @@ check("template → Not processed (ready)", requestStatus({ state: "received", i
   && requestStatus({ state: "received", is_template: true }).key === "ready");
 check("received → Ready to process", st("received").label === "Ready to process");
 check("in-flight states → Processing", ["classified", "context_resolved", "retrieved", "approved", "executing"].every((s) => st(s).key === "processing"));
-check("awaiting review + clarify → Needs information (awaiting review)",
-  st("awaiting_review", "clarify").label === "Needs information" && st("awaiting_review", "clarify").detail === "Awaiting review");
-check("awaiting review + resolve/escalate → Awaiting review",
-  st("awaiting_review", "resolve").label === "Awaiting review" && st("awaiting_review", "escalate").label === "Awaiting review");
-check("completed + clarify → Needs information (approved)", st("completed", "clarify").key === "needs_info"
-  && st("completed", null, { resolution: "clarification_requested" }).key === "needs_info");
-check("completed + resolve → Completed", st("completed", "resolve").label === "Completed");
+check("awaiting review → Needs review", ["resolve", "clarify", "escalate"].every((a) => st("awaiting_review", a).label === "Needs review"));
+check("completed → Approved, or Escalated when it escalates", st("completed", "resolve").label === "Approved" && st("completed", "clarify").label === "Approved"
+  && st("completed", "escalate").label === "Escalated" && st("completed", null, { resolution: "escalated" }).label === "Escalated");
 check("rejected / failed / error / stale / unsupported map 1:1",
   st("rejected").key === "rejected" && st("failed").key === "failed" && st("error").key === "error"
   && st("stale").key === "stale" && st("unsupported").key === "unsupported");

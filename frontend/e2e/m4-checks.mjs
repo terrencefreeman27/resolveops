@@ -1,7 +1,7 @@
 // Milestone 4 browser checks: the GitHub Issues adapter is visibly "not configured" (with the server's
 // reason) for reviewers, the status panel shows only yes/no + destination, and visitors never get a
 // GitHub execution. Runs against the default stack (GITHUB_ADAPTER_ENABLED unset). Called from browser-check.mjs.
-import { runScenario } from "./ui-helpers.mjs";
+import { latestId, menu, runScenario } from "./ui-helpers.mjs";
 
 export async function m4({ visitor, apiCall, check, OUT, expectedHttp }) {
   const snap = (page, name) => page.screenshot({ path: `${OUT}${name}.png` });
@@ -25,7 +25,7 @@ export async function m4({ visitor, apiCall, check, OUT, expectedHttp }) {
 
   // B. Status panel: configured yes/no + destination/reason only; no token material.
   await R.page.goto(R.page.url().split("#")[0]);
-  await R.page.getByTestId("ai-status-open").click();
+  await menu(R.page, "ai-status-open");
   await R.page.getByTestId("ai-status-github").waitFor();
   const gh = await R.page.getByTestId("ai-status-github").innerText();
   const panel = await R.page.getByTestId("ai-status").innerText();
@@ -38,15 +38,16 @@ export async function m4({ visitor, apiCall, check, OUT, expectedHttp }) {
   // C. Visitor: an escalation executes through the internal adapter; GitHub endpoints are refused.
   const V = await visitor();
   await runScenario(V.page, "connector_outage");
-  await V.page.getByTestId("proposal").getByText("Escalate", { exact: true }).waitFor();
+  await V.page.getByTestId("recommendation").getByText("Escalate").waitFor();
   await V.page.getByTestId("approve").click();
-  await V.page.getByTestId("notice").getByText("Ticket").waitFor();
-  const card = await V.page.getByTestId("ticket").first().innerText();
+  await V.page.getByTestId("completed-banner").getByText("Ticket NS-").waitFor();
+  const card = await V.page.getByTestId("ticket-status").innerText();
   const links = await V.page.getByTestId("ticket-external-link").count();
-  await V.page.getByTestId("history-section").locator("summary").click(); // review history is collapsed by default
-  const history = await V.page.getByTestId("history").innerText();
+  await V.page.getByTestId("hood-toggle").click();
+  const audit = await V.page.getByTestId("audit").innerText();
+  const done = (await apiCall(V.page, "GET", `/api/w/northstar/requests/${await latestId(V.page, "northstar", "connector_outage")}`)).data;
   check("visitor escalation uses the internal adapter, no GitHub link",
-    card.includes("internal adapter") && links === 0 && history.includes("via internal adapter") && !/github/i.test(history), card.split("\n")[0]);
+    done.executions.length === 1 && done.executions[0].adapter === "internal" && links === 0 && audit.includes("Ticket NS-") && !/github/i.test(audit), card);
   for (const p of ["HTTP 403 PUT /api/w/northstar/admin/adapter", "HTTP 403 GET /api/w/northstar/ai/status"]) expectedHttp.add(p);
   const probes = [await apiCall(V.page, "PUT", "/api/w/northstar/admin/adapter", { adapter: "github" }),
                   await apiCall(V.page, "GET", "/api/w/northstar/ai/status")];

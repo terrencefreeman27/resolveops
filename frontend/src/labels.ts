@@ -51,7 +51,7 @@ export const STATE_LABEL: Record<string, string> = {
 };
 export const stateLabel = (s: string) => STATE_LABEL[s] ?? humanize(s);
 
-export type Tone = "neutral" | "accent" | "warn" | "danger" | "ok";
+export type Tone = "neutral" | "accent" | "warn" | "danger" | "ok" | "escalate";
 
 export function categoryLabel(c: string | null | undefined) {
   return c ? humanize(c) : "Unclassified";
@@ -65,17 +65,17 @@ export function humanizeInline(value: string): string {
 // ---------------------------------------------------------------------------------------------
 // Workflow status: one mapping from the request's actual state (+ the current proposal's next
 // action) to what the UI shows. No invented intermediate states: every status below corresponds to
-// a stored request state; "Needs information" is an awaiting/approved proposal whose next action is clarify.
+// a stored request state; "Escalated" is an approved proposal whose next action is escalate.
 
 export type StatusKey =
-  | "ready" | "processing" | "needs_info" | "awaiting_review" | "completed" | "rejected"
+  | "ready" | "processing" | "awaiting_review" | "completed" | "rejected"
   | "failed" | "error" | "stale" | "unsupported";
 
 export type RequestStatus = {
   key: StatusKey;
   /** Short label for rows and chips. */
   label: string;
-  /** Secondary detail, e.g. "Awaiting review" under "Needs information". */
+  /** Secondary detail, e.g. "Retry available" under "Execution failed". */
   detail: string | null;
   tone: Tone;
 };
@@ -86,12 +86,11 @@ const IN_FLIGHT = new Set(["classified", "context_resolved", "retrieved", "appro
 
 export function requestStatus(r: StatusInput): RequestStatus {
   const s = (key: StatusKey, label: string, tone: Tone, detail: string | null = null): RequestStatus => ({ key, label, detail, tone });
-  if (r.is_template) return s("ready", "Not processed", "neutral", "Example request");
-  const clarify = r.next_action === "clarify" || r.resolution === "clarification_requested";
+  if (r.is_template) return s("ready", "Not processed", "neutral");
   switch (r.state) {
     case "received": return s("ready", "Ready to process", "neutral");
-    case "awaiting_review": return clarify ? s("needs_info", "Needs information", "warn", "Awaiting review") : s("awaiting_review", "Awaiting review", "accent");
-    case "completed": return clarify ? s("needs_info", "Needs information", "warn", "Reply approved") : s("completed", "Completed", "ok");
+    case "awaiting_review": return s("awaiting_review", "Needs review", "accent");
+    case "completed": return r.next_action === "escalate" || r.resolution === "escalated" ? s("completed", "Escalated", "escalate") : s("completed", "Approved", "ok");
     case "rejected": return s("rejected", "Rejected", "neutral");
     case "failed": return s("failed", "Execution failed", "danger", "Retry available");
     case "error": return s("error", "Processing error", "danger");
@@ -109,46 +108,19 @@ export type ActionInput = {
   type: "none" | "create_ticket" | "add_note";
   group?: string | null; priority?: string | null; status?: string | null; ticket_id?: string | null;
 };
-export type ApprovalCopy = {
-  /** Heading for the review section. */
-  reviewTitle: string;
-  /** Approve button text. */
-  approveLabel: string;
-  /** What approving does, in one or two sentences. */
-  consequence: string;
-  /** Does approval change a ticket (true) or only record the reviewed draft (false)? */
-  changesTicket: boolean;
-};
 
-export function approvalCopy(ta: ActionInput, adapter: string | null | undefined): ApprovalCopy {
+export function approvalCopy(ta: ActionInput, adapter: string | null | undefined): { approveLabel: string; consequence: string } {
   const github = adapter === "github";
   if (ta.type === "create_ticket") {
-    const where = github ? "an issue in the configured GitHub repository" : "an internal ticket";
-    const pr = ta.priority ? `${humanize(ta.priority).toLowerCase()} priority` : null;
-    const st = ta.status ? `status ${humanize(ta.status).toLowerCase()}` : null;
-    const attrs = [pr, st].filter(Boolean).join(", ");
     return {
-      reviewTitle: github ? "Review GitHub issue and reply draft" : "Review new ticket and reply draft",
-      approveLabel: github ? "Approve and open GitHub issue" : "Approve and create ticket",
-      consequence: `Creates ${where}${ta.group ? ` for ${ta.group}` : ""}${attrs ? ` (${attrs})` : ""} and records the reply draft. Nothing is sent to the customer.`,
-      changesTicket: true,
+      approveLabel: github ? "Approve & open GitHub issue" : "Approve & create ticket",
+      consequence: `Approving creates ${github ? "one issue in the configured GitHub repository" : `one ticket${ta.group ? ` for ${ta.group}` : ""}`} and records the reply for your team to send.`,
     };
   }
   if (ta.type === "add_note") {
-    const t = "the customer's existing ticket"; // ticket_id is an internal id; the number is shown after execution
-    return {
-      reviewTitle: "Review ticket note and reply draft",
-      approveLabel: "Approve and add note",
-      consequence: `Adds an internal note to ${t} and records the reply draft. Nothing is sent to the customer.`,
-      changesTicket: true,
-    };
+    return { approveLabel: "Approve & add note", consequence: "Approving adds one note to the customer's open ticket and records the reply for your team to send." };
   }
-  return {
-    reviewTitle: "Review reply draft",
-    approveLabel: "Approve draft",
-    consequence: "Only records this reviewed draft for your team to send. No ticket is created or changed, and nothing is sent to the customer.",
-    changesTicket: false,
-  };
+  return { approveLabel: "Approve draft", consequence: "Approving records the reply for your team to send. No ticket is created." };
 }
 
 /** Headline for a completed request, from what the execution actually did. */
@@ -171,3 +143,54 @@ export function actorLabel(actor: string): string {
   if (actor === "system" || actor === "workflow") return "the workflow";
   return actor;
 }
+
+/** The executor's own result line for the last successful execution ("Ticket NS-1001 created"). */
+export function executionResult(timeline: { event: string; summary: Record<string, unknown> }[]): string | null {
+  const r = [...timeline].reverse().find((x) => x.event === "execution.succeeded")?.summary.result;
+  return typeof r === "string" ? r : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Account facts as plain pills. The facts are the server's own strings (workflow.account_facts); this only
+// rewords them, and drops any it doesn't recognise rather than showing raw keys.
+
+const INVOICE_KIND: Record<string, string> = { renewal: "Renewal", proration: "Prorated upgrade", seat_addon: "Seat add-on", upgrade: "Upgrade" };
+/** The role without reporting access in each demo company; other workspaces get a generic wording. */
+const NO_REPORTING_ROLE: Record<string, string> = { northstar: "Viewer", lumen: "Clerk" };
+const ago = (days: number) => (days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`);
+
+export function accountPills(facts: { label: string; value: string }[], category: string, workspace: string): { text: string; tone: Tone }[] {
+  const pills: { text: string; tone: Tone }[] = [];
+  const add = (text: string, tone: Tone = "neutral") => pills.push({ text, tone });
+  for (const { label, value } of facts) {
+    let m: RegExpMatchArray | null;
+    if (label === "Plan") {
+      const [plan, status, cycle] = value.split(" · ");
+      add(`${plan} plan${cycle === "annual" ? ", billed annually" : ""}`);
+      if (status !== "active") add(humanize(status), "warn");
+    } else if (label === "Plan change" && (m = value.match(/^(.+) → .+, (\d+) day/))) {
+      add(`Upgraded from ${m[1]} ${ago(Number(m[2]))}`, "accent");
+    } else if (label === "Seats" && category === "billing" && (m = value.match(/^(\d+) used of (\d+)$/))) {
+      add(`${m[1]} of ${m[2]} seats used`);
+    } else if (label.startsWith("Users without") && category === "access" && (m = value.match(/^(\d+):/))) {
+      const role = NO_REPORTING_ROLE[workspace];
+      const n = Number(m[1]);
+      add(role ? `${n} ${role}${n === 1 ? "" : "s"}` : `${n} user${n === 1 ? "" : "s"} without reporting access`);
+    } else if (label.startsWith("Invoice ") && category === "billing" && (m = value.match(/^(\w+) · (\S+) · (\d+)d ago/))) {
+      add(`${INVOICE_KIND[m[1]] ?? humanize(m[1])} ${m[2]}, ${ago(Number(m[3]))}`);
+    } else if (label.startsWith("Connector ") && category === "product_issue") {
+      const failing = value.startsWith("failing");
+      add(`${label.slice(10)}: ${value.replace(/(\d+)h ago/, (_, h) => `${h} hour${h === "1" ? "" : "s"} ago`)}`, failing ? "danger" : "neutral");
+    } else if (label.startsWith("Other accounts")) {
+      add("Mentions another customer's account (not accessed)", "warn");
+    }
+  }
+  return pills;
+}
+
+/** What a policy key is about, for people. Keys come from the documents' own policy markers. */
+const POLICY_TOPIC: Record<string, string> = { "plan_change.downgrade_effective": "when a downgrade takes effect" };
+const POLICY_KEY = /\b[a-z]+(?:_[a-z]+)*\.[a-z]+(?:_[a-z]+)+\b/g;
+export const policyTopic = (key: string) => POLICY_TOPIC[key] ?? humanize(key.split(".").at(-1)).toLowerCase();
+/** Server-written reasons name the policy key; say what it means instead. */
+export const plainReason = (text: string) => text.replace(POLICY_KEY, policyTopic);

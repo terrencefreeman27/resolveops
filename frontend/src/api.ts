@@ -1,4 +1,5 @@
 // Typed API client. Cookies carry the session; the custom header is the CSRF guard.
+import { demoApi } from "./demo/adapter";
 
 export type TicketAction = {
   type: "none" | "create_ticket" | "add_note";
@@ -211,7 +212,7 @@ export type Dashboard = {
   evaluation: { available: boolean; note?: string; suites?: EvalSuite[] };
 };
 
-export const api = {
+const httpApi = {
   meta: () => call<Meta>("GET", "/api/meta"),
   startDemo: () => call<{ demo_session: string }>("POST", "/api/demo/session"),
   resetDemo: () => call<{ deleted: Record<string, number> }>("POST", "/api/demo/reset"),
@@ -264,3 +265,9 @@ export const api = {
   testRequest: (ws: string, text: string, category: string, plan?: string) =>
     call<TestResult>("POST", `${w(ws)}/admin/test-request`, { text, category, plan: plan || null }),
 };
+
+export type Api = typeof httpApi;
+
+/** Hosted demo build: no server and no database; an in-browser adapter serves the captured seeded run instead. */
+export const STANDALONE = import.meta.env.VITE_STANDALONE_DEMO === "true";
+export const api: Api = STANDALONE ? demoApi : httpApi;

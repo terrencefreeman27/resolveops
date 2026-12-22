@@ -56,8 +56,8 @@ function Payload({ label, data }: { label: string; data: Record<string, unknown>
   if (!entries.length) return null;
   return (
     <div>
-      <p className="text-2xs font-semibold text-fg-subtle">{label}</p>
-      <dl className="mt-1 grid grid-cols-[minmax(6rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-md bg-canvas px-3 py-2 font-mono text-[11.5px] leading-relaxed">
+      <p className="text-xs font-semibold text-fg-subtle">{label}</p>
+      <dl className="mt-1 grid grid-cols-[minmax(6rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-0.5 rounded-md bg-canvas px-3 py-2 font-mono text-xs leading-relaxed">
         {entries.map(([k, v]) => (
           <div key={k} className="contents"><dt className="text-fg-subtle">{k}</dt><dd className="text-fg [overflow-wrap:anywhere]"><Value v={v} /></dd></div>
         ))}
@@ -75,7 +75,7 @@ function Details({ e, onCite }: { e: TimelineEvent; onCite: (id: string) => void
         {passages.map((p) => (
           <li key={p.chunk_id} className="flex items-baseline justify-between gap-3 text-xs">
             <button className="min-w-0 truncate text-left text-accent-strong hover:underline" onClick={() => onCite(p.chunk_id)}>{p.doc} v{p.version}, {p.section}</button>
-            <span className="shrink-0 font-mono text-2xs text-fg-subtle">score {p.score.toFixed(2)}</span>
+            <span className="shrink-0 font-mono text-xs text-fg-subtle">score {p.score.toFixed(2)}</span>
           </li>
         ))}
       </ul>
@@ -104,13 +104,13 @@ function Step({ e, onCite }: { e: TimelineEvent; onCite: (id: string) => void })
           <span className={`block text-xs font-medium ${err ? "text-danger" : "text-fg"}`}>{title(e)}</span>
           {line && <span className="block truncate text-xs text-fg-subtle">{line}</span>}
         </span>
-        <span className="pt-px font-mono text-2xs tabular-nums text-fg-subtle">{e.duration_ms !== null ? `${e.duration_ms} ms` : ""}</span>
+        <span className="pt-px font-mono text-xs tabular-nums text-fg-subtle">{e.duration_ms !== null ? `${e.duration_ms} ms` : ""}</span>
       </button>
       {open && (
         <div id={id} className="mb-2 ml-[2.75rem] mr-2 space-y-1.5">
           {e.error && <p className="text-xs text-danger">{e.error}</p>}
           <Details e={e} onCite={onCite} />
-          <p className="text-2xs text-fg-subtle">Actor: {e.actor} · {e.event}{e.tool_name ? ` · ${e.tool_name}` : ""}</p>
+          <p className="text-xs text-fg-subtle">Actor: {e.actor} · {e.event}{e.tool_name ? ` · ${e.tool_name}` : ""}</p>
         </div>
       )}
     </li>

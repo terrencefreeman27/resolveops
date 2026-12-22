@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ProposalContent, TicketAction } from "../api";
-import { Button } from "./ui";
+import { humanize } from "../labels";
+import { Button, Disclosure } from "./ui";
 
 const field = "w-full rounded-md border-0 bg-surface px-2.5 py-1.5 text-sm text-fg ring-1 ring-inset ring-line-strong";
 
@@ -27,18 +28,22 @@ export function ProposalEditor(props: {
     onSave(changes);
   }
 
+  const guarded = !!content.evidence_check && content.evidence_check.status !== "sufficient";
+  const unchanged = reply === content.draft_reply && nextAction === content.next_action && JSON.stringify(ta) === JSON.stringify(content.ticket_action);
+
   return (
-    <div className="space-y-4 rounded-lg border border-warn-line bg-warn-soft p-4" data-testid="proposal-editor">
-      <p className="text-sm text-warn">Saving creates a new proposal version. Any earlier approval stops being valid.</p>
-      <label className="grid gap-1.5 text-sm font-medium text-fg-muted">
-        Draft reply
-        <textarea className={`${field} min-h-56 font-normal leading-relaxed`} value={reply} onChange={(e) => setReply(e.target.value)} maxLength={4000} />
+    <form className="space-y-4 px-5 py-4" data-testid="proposal-editor" onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <label className="grid gap-2 text-ui font-semibold text-fg">
+        Draft customer reply
+        <textarea autoFocus required className={`${field} min-h-72 px-4 py-3.5 font-normal leading-relaxed`} value={reply} onChange={(e) => setReply(e.target.value)} maxLength={4000} />
       </label>
+      <Disclosure title="Change the recommendation or ticket">
+        <div className="space-y-3 pb-1">
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1.5 text-sm font-medium text-fg-muted">
           Next action
           <select className={field} value={nextAction} onChange={(e) => setNextAction(e.target.value as ProposalContent["next_action"])}>
-            <option value="resolve">Resolve</option>
+            <option value="resolve" disabled={guarded}>Resolve{guarded ? " (blocked by the evidence check)" : ""}</option>
             <option value="clarify">Ask for clarification</option>
             <option value="escalate">Escalate</option>
           </select>
@@ -72,13 +77,13 @@ export function ProposalEditor(props: {
           <label className="grid gap-1.5 text-sm font-medium text-fg-muted">
             Priority
             <select className={field} value={ta.priority ?? "normal"} onChange={(e) => setTa({ ...ta, priority: e.target.value as TicketAction["priority"] })}>
-              {["low", "normal", "high", "urgent"].map((p) => <option key={p}>{p}</option>)}
+              {["low", "normal", "high", "urgent"].map((p) => <option key={p} value={p}>{humanize(p)}</option>)}
             </select>
           </label>
           <label className="grid gap-1.5 text-sm font-medium text-fg-muted">
             Status
             <select className={field} value={ta.status ?? "open"} onChange={(e) => setTa({ ...ta, status: e.target.value as TicketAction["status"] })}>
-              {["open", "pending_customer", "solved"].map((p) => <option key={p}>{p}</option>)}
+              {["open", "pending_customer", "solved"].map((p) => <option key={p} value={p}>{humanize(p)}</option>)}
             </select>
           </label>
           <label className="grid gap-1.5 text-sm font-medium text-fg-muted sm:col-span-3">
@@ -87,14 +92,17 @@ export function ProposalEditor(props: {
           </label>
         </div>
       )}
-      <label className="grid gap-1.5 text-sm font-medium text-fg-muted">
-        Edit note (optional)
-        <input className={field} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Why you changed it" />
-      </label>
-      <div className="flex justify-end gap-2">
-        <Button variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
-        <Button variant="primary" onClick={save} disabled={busy}>Save as new version</Button>
+          <label className="grid gap-1.5 text-sm font-medium text-fg-muted">
+            Edit note (optional)
+            <input className={field} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Why you changed it" />
+          </label>
+        </div>
+      </Disclosure>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <p className="min-w-0 flex-1 basis-56 text-ui text-fg-muted">Saving creates a new version that needs its own approval.</p>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={busy || unchanged}>Save as new version</Button>
       </div>
-    </div>
+    </form>
   );
 }

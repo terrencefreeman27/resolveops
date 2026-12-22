@@ -4,40 +4,29 @@ import { STATE_LABEL, type RequestStatus, type Tone } from "../labels";
 
 export { STATE_LABEL };
 
-const TONE_TEXT: Record<Tone, string> = {
-  neutral: "text-fg-muted", accent: "text-accent-strong", warn: "text-warn", danger: "text-danger", ok: "text-ok",
-};
 const TONE_DOT: Record<Tone, string> = {
-  neutral: "bg-fg-subtle/60", accent: "bg-accent", warn: "bg-[#d48a1c]", danger: "bg-danger", ok: "bg-ok",
+  neutral: "bg-fg-subtle/60", accent: "bg-accent", warn: "bg-warn-dot", danger: "bg-danger", ok: "bg-ok", escalate: "bg-danger",
 };
 const TONE_CHIP: Record<Tone, string> = {
   neutral: "bg-sunken text-fg-muted", accent: "bg-accent-soft text-accent-strong", warn: "bg-warn-soft text-warn",
-  danger: "bg-danger-soft text-danger", ok: "bg-ok-soft text-ok",
+  danger: "bg-danger-soft text-danger", ok: "bg-ok-soft text-ok", escalate: "bg-danger-soft text-danger",
 };
 
-/** A status as a coloured dot plus a word: the one status signal in rows and headers. */
-export function StatusLabel({ status, className = "" }: { status: RequestStatus; className?: string }) {
-  const ready = status.key === "ready";
+/** A request's status: the same pill in the queue and in the request header. */
+export function StatusPill({ status, testId }: { status: RequestStatus; testId?: string }) {
   return (
-    <span className={`inline-flex min-w-0 items-center gap-1.5 text-xs font-medium ${TONE_TEXT[status.tone]} ${className}`} data-status={status.key}>
-      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${ready ? "bg-transparent ring-1 ring-fg-subtle" : TONE_DOT[status.tone]}`} />
-      <span className="truncate">{status.label}</span>
-    </span>
-  );
-}
-
-/** Status as a soft chip, used once per request header; the detail ("Awaiting review") follows quietly. */
-export function StateBadge({ status }: { status: RequestStatus }) {
-  const ready = status.key === "ready";
-  return (
-    <span className="inline-flex shrink-0 items-center gap-2" data-testid="state-badge" data-status={status.key}>
-      <span className={`inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-xs font-medium ${TONE_CHIP[status.tone]}`}>
-        <span aria-hidden className={`size-1.5 rounded-full ${ready ? "bg-transparent ring-1 ring-fg-subtle" : TONE_DOT[status.tone]}`} />
-        {status.label}
+    <span className="inline-flex items-center gap-2" data-testid={testId} data-status={status.key}>
+      <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ring-current/15 ${TONE_CHIP[status.tone]}`}>
+        <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${TONE_DOT[status.tone]}`} />{status.label}
       </span>
       {status.detail && <span className="text-xs text-fg-subtle">{status.detail}</span>}
     </span>
   );
+}
+
+/** A short fact in a rounded chip. */
+export function Pill({ tone = "neutral", children, testId }: { tone?: Tone; children: ReactNode; testId?: string }) {
+  return <span data-testid={testId} className={`inline-flex max-w-full items-center rounded-full px-2.5 py-0.5 text-xs font-medium [overflow-wrap:anywhere] ${TONE_CHIP[tone]}`}>{children}</span>;
 }
 
 const LEGACY_TONE: Record<string, Tone> = { zinc: "neutral", teal: "accent", amber: "warn", red: "danger" };
@@ -60,13 +49,13 @@ export function Button({ variant = "secondary", size = "md", icon: Icon, loading
     danger: "bg-surface text-danger ring-1 ring-inset ring-danger-line hover:bg-danger-soft disabled:text-danger/45",
     ghost: "text-fg-muted hover:bg-sunken hover:text-fg disabled:text-fg-subtle/60 disabled:bg-transparent",
   }[variant];
-  const s = size === "sm" ? "h-7 px-2.5" : "h-8 px-3";
+  const s = size === "sm" ? "h-7 px-2.5" : "h-9 px-3.5";
   return (
     <button
       {...rest}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-ui font-medium transition-[background-color,color,box-shadow] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:active:translate-y-0 ${s} ${v} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-ui font-medium transition-[background-color,color,box-shadow] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:active:translate-y-0 ${s} ${v} ${className}`}
     >
       {loading ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : Icon ? <Icon aria-hidden className="size-4" strokeWidth={1.75} /> : null}
       {children}
@@ -75,25 +64,13 @@ export function Button({ variant = "secondary", size = "md", icon: Icon, loading
 }
 
 /** Square icon-only button. `label` is required and becomes the accessible name and tooltip. */
-export function IconButton({ icon: Icon, label, className = "", tone = "light", ...rest }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string; tone?: "light" | "rail" }) {
-  const t = tone === "rail"
-    ? "text-rail-fg hover:bg-white/[0.06] hover:text-white aria-[current=page]:bg-white/[0.14] aria-[current=page]:text-white aria-expanded:bg-white/10 aria-expanded:text-white"
-    : "text-fg-muted hover:bg-sunken hover:text-fg aria-expanded:bg-sunken aria-expanded:text-fg";
+export function IconButton({ icon: Icon, label, className = "", ...rest }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string }) {
   return (
     <button type="button" aria-label={label} title={label} {...rest}
-      className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${t} ${className}`}>
-      <Icon aria-hidden className={tone === "rail" ? "size-[18px]" : "size-4"} strokeWidth={1.75} />
+      className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 text-fg-muted hover:bg-sunken hover:text-fg aria-expanded:bg-sunken aria-expanded:text-fg ${className}`}>
+      <Icon aria-hidden className="size-4" strokeWidth={1.75} />
     </button>
-  );
-}
-
-export function PanelHeading({ children, aside, id }: { children: ReactNode; aside?: ReactNode; id?: string }) {
-  return (
-    <div className="flex min-h-6 items-center justify-between gap-2 pb-1.5">
-      <h3 id={id} className="text-xs font-semibold text-fg-muted">{children}</h3>
-      {aside}
-    </div>
   );
 }
 
