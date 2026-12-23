@@ -1,5 +1,8 @@
 # ResolveOps
 
+**Live demo: https://resolveops.vercel.app**. The hosted version is a standalone demo that runs
+entirely in your browser, with no backend. To run the full Docker version, see [Quick start](#quick-start).
+
 An AI support-operations agent prototype. It reads a support request, looks up the
 **authorized** customer's account through typed tools, retrieves company documentation with
 embedding search, and drafts a structured, cited proposal. A human then reviews it: edit,
